@@ -1,41 +1,48 @@
 package com.company.demo.giftcoupon.outbox.listener;
 
 import com.company.demo.common.client.CustomKafkaProducer;
-import com.company.demo.common.response.error.ErrorCode;
-import com.company.demo.common.response.exception.BusinessException;
-import com.company.demo.giftcoupon.outbox.domain.entity.CouponIssuanceOutboxEvent;
-import com.company.demo.giftcoupon.outbox.domain.event.CouponIssuedEvent;
 import com.company.demo.giftcoupon.outbox.domain.event.CouponIssuedPayload;
 import com.company.demo.giftcoupon.outbox.domain.event.DomainEventEnvelope;
 import com.company.demo.giftcoupon.outbox.domain.repository.CouponIssuanceOutboxRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.context.ApplicationListener;
-import org.springframework.context.event.EventListener;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.event.TransactionPhase;
 import org.springframework.transaction.event.TransactionalEventListener;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
 
-import java.util.concurrent.ExecutionException;
+import java.util.ArrayList;
+import java.util.List;
 
 @Slf4j
 @Component
 @RequiredArgsConstructor
-public class CouponIssuedEventMessageListener{
+public class CouponIssuedEventMessageListener {
     private final CustomKafkaProducer customKafkaProducer;
     private final CouponIssuanceOutboxRepository couponIssuanceOutboxRepository;
 
-    // 2. 카프카에 메시지 전송 (TransactionPhase.AFTER_COMMIT)
     @Async
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.REQUIRES_NEW)
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
-    public void sendMessageHandler(DomainEventEnvelope<?> envelope) throws ExecutionException, InterruptedException {
+    public void sendMessageHandler(List<DomainEventEnvelope<CouponIssuedPayload>> envelopes) {
+        List<String> publishedEventIds = new ArrayList<>();
 
-        customKafkaProducer.sendIssuedMessage((DomainEventEnvelope<CouponIssuedPayload>) envelope);
-        CouponIssuanceOutboxEvent outboxEvent = couponIssuanceOutboxRepository.findByEventId(envelope.eventId())
-                        .orElseThrow(() -> new BusinessException(ErrorCode.INVALID_INPUT_VALUE));
-        outboxEvent.markPublished();
-        log.info("카프카에 메세지 전송 완료!");
+        for (DomainEventEnvelope<CouponIssuedPayload> envelope : envelopes) {
+            try {
+                customKafkaProducer.sendIssuedMessage(envelope);
+                publishedEventIds.add(envelope.eventId());
+            } catch (Exception e) {
+                // Kafka 실패 건은 relay가 회수
+                log.error("kafka send failed. eventId={}", envelope.eventId(), e);
+            }
+        }
+
+        if (!publishedEventIds.isEmpty()) {
+            couponIssuanceOutboxRepository.markPublishedByEventIds(publishedEventIds);
+        }
+
+        log.info("카프카 메세지 전송 완료! kafka {}건, markPublished {}건",
+                publishedEventIds.size(), publishedEventIds.size());
     }
 }

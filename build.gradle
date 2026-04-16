@@ -41,6 +41,8 @@ dependencies {
 	testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 	testImplementation 'org.springframework.kafka:spring-kafka-test'
 	testImplementation 'org.springframework.batch:spring-batch-test'
+	testRuntimeOnly 'com.h2database:h2'
+	testImplementation 'net.ttddyy:datasource-proxy:1.10'
 
 	// Kafka
 	implementation 'org.springframework.kafka:spring-kafka:3.3.7'

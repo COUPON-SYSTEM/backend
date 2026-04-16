@@ -38,6 +38,7 @@ out/
 .DS_Store
 .data/
 src/main/resources/serviceAccountKey.json
+src/test/resources/serviceAccountKey.json
 
 ### ENV File ###
 *.env
