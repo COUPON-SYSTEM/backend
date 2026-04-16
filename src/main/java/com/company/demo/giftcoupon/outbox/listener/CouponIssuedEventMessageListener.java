@@ -31,14 +31,6 @@ public class CouponIssuedEventMessageListener{
     @Async
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
     public void sendMessageHandler(DomainEventEnvelope<?> envelope) throws ExecutionException, InterruptedException {
-        log.info("===== 이벤트 리스너 시작 =====");
-        log.info("현재 트랜잭션 활성화 상태: {}", TransactionSynchronizationManager.isActualTransactionActive());
-        log.info("현재 트랜잭션 동기화 상태: {}", TransactionSynchronizationManager.isSynchronizationActive());
-
-        // TODO: 임시
-        if(envelope == null || envelope.payload() == null || envelope.eventId() == null) return;
-        CouponIssuedPayload payload = (CouponIssuedPayload) envelope.payload();
-        if (payload.userId() == null || payload.couponId() == null) return;
 
         customKafkaProducer.sendIssuedMessage((DomainEventEnvelope<CouponIssuedPayload>) envelope);
         CouponIssuanceOutboxEvent outboxEvent = couponIssuanceOutboxRepository.findByEventId(envelope.eventId())
