@@ -133,4 +133,65 @@ class RedisCouponReaderTest {
                 .satisfies(ex -> assertThat(((RetryInfraException) ex).getErrorCode())
                         .isEqualTo(ErrorCode.COUPON_REDIS_FAILED));
     }
+
+    @Test
+    @DisplayName("30건 중 23번째가 잘못된 포맷이면, 22건 성공 후 SkipDataException 발생 (skip 대상)")
+    void read_23rdItemInvalidFormat_throwsSkipDataException() throws Exception {
+        // 30건 데이터: 23번째(인덱스 22)가 잘못된 포맷
+        List<String> batch1 = new java.util.ArrayList<>();
+        for (int i = 1; i <= 10; i++) batch1.add("user" + i + ":promo1");
+
+        List<String> batch2 = new java.util.ArrayList<>();
+        for (int i = 11; i <= 20; i++) batch2.add("user" + i + ":promo1");
+
+        List<String> batch3 = new java.util.ArrayList<>();
+        for (int i = 21; i <= 22; i++) batch3.add("user" + i + ":promo1");
+        batch3.add("INVALID_DATA_NO_COLON"); // 23번째
+        for (int i = 24; i <= 30; i++) batch3.add("user" + i + ":promo1");
+
+        when(redisTemplate.execute(any(RedisScript.class), eq(Collections.singletonList(RedisKey.COUPON_REQUEST_QUEUE_KEY)), eq("10")))
+                .thenReturn(batch1)
+                .thenReturn(batch2)
+                .thenReturn(batch3);
+
+        // 1~22번째: 정상
+        for (int i = 0; i < 22; i++) {
+            CouponIssueInput input = reader.read();
+            assertThat(input).isNotNull();
+        }
+
+        // 23번째: SkipDataException (배치 프레임워크가 skip 처리)
+        assertThatThrownBy(() -> reader.read())
+                .isInstanceOf(SkipDataException.class)
+                .satisfies(ex -> assertThat(((SkipDataException) ex).getErrorCode())
+                        .isEqualTo(ErrorCode.INVALID_FORMAT));
+    }
+
+    @Test
+    @DisplayName("30건 중 23번째에서 Redis 연결 실패 시, RetryInfraException 발생 (retry 대상)")
+    void read_23rdItemRedisFailure_throwsRetryInfraException() throws Exception {
+        List<String> batch1 = new java.util.ArrayList<>();
+        for (int i = 1; i <= 10; i++) batch1.add("user" + i + ":promo1");
+
+        List<String> batch2 = new java.util.ArrayList<>();
+        for (int i = 11; i <= 20; i++) batch2.add("user" + i + ":promo1");
+
+        when(redisTemplate.execute(any(RedisScript.class), eq(Collections.singletonList(RedisKey.COUPON_REQUEST_QUEUE_KEY)), eq("10")))
+                .thenReturn(batch1)
+                .thenReturn(batch2)
+                // 3번째 batch pop 시 Redis 연결 실패
+                .thenThrow(new RedisConnectionFailureException("connection lost"));
+
+        // 1~20번째: 정상 (batch 2개 소진)
+        for (int i = 0; i < 20; i++) {
+            CouponIssueInput input = reader.read();
+            assertThat(input).isNotNull();
+        }
+
+        // 21번째 read 시 3번째 batch pop 시도 → Redis 연결 실패 → RetryInfraException (retry 대상)
+        assertThatThrownBy(() -> reader.read())
+                .isInstanceOf(RetryInfraException.class)
+                .satisfies(ex -> assertThat(((RetryInfraException) ex).getErrorCode())
+                        .isEqualTo(ErrorCode.REDIS_CONNECTION_FAILED));
+    }
 }
