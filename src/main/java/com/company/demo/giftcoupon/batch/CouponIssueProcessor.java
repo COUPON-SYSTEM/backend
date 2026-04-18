@@ -5,7 +5,7 @@ import com.company.demo.common.response.error.ErrorCode;
 import com.company.demo.giftcoupon.batch.exception.SkipDataException;
 import com.company.demo.giftcoupon.domain.entity.Coupon;
 import com.company.demo.giftcoupon.outbox.domain.event.CouponIssuedEvent;
-import com.company.demo.giftcoupon.sevice.CouponIssueService;
+import com.company.demo.giftcoupon.service.CouponIssueService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;

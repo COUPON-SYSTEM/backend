@@ -8,7 +8,7 @@ import com.company.demo.giftcoupon.batch.ProcessedCouponData;
 import com.company.demo.giftcoupon.domain.repository.CouponRepository;
 import com.company.demo.giftcoupon.outbox.domain.repository.CouponIssuanceOutboxRepository;
 import com.company.demo.giftcoupon.outbox.recorder.CouponExternalEventRecorder;
-import com.company.demo.giftcoupon.sevice.CouponIssueService;
+import com.company.demo.giftcoupon.service.CouponIssueService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;

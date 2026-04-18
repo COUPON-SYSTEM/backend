@@ -4,7 +4,7 @@ import com.company.demo.giftcoupon.batch.queue.CouponRequestRedisQueue;
 import com.company.demo.common.response.ApiResponse;
 import com.company.demo.giftcoupon.mapper.dto.request.CouponIssueRequest;
 import com.company.demo.giftcoupon.mapper.dto.response.MyCouponResponse;
-import com.company.demo.giftcoupon.sevice.CouponIssueService;
+import com.company.demo.giftcoupon.service.CouponIssueService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
 

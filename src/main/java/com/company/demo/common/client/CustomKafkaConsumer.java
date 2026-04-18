@@ -3,12 +3,11 @@ package com.company.demo.common.client;
 import com.company.demo.common.constant.KafkaTopic;
 import com.company.demo.giftcoupon.outbox.domain.event.CouponIssuedPayload;
 import com.company.demo.giftcoupon.outbox.domain.event.DomainEventEnvelope;
-import com.company.demo.giftcoupon.event.CouponIssuePayload;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.kafka.annotation.KafkaListener;
 import org.springframework.stereotype.Component;
-import com.company.demo.giftcoupon.sevice.CouponIssueService;
+import com.company.demo.giftcoupon.service.CouponIssueService;
 
 
 @Slf4j

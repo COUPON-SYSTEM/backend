@@ -4,7 +4,7 @@ import com.company.demo.common.constant.EventType;
 import com.company.demo.common.response.error.ErrorCode;
 import com.company.demo.giftcoupon.batch.exception.SkipDataException;
 import com.company.demo.giftcoupon.domain.entity.Coupon;
-import com.company.demo.giftcoupon.sevice.CouponIssueService;
+import com.company.demo.giftcoupon.service.CouponIssueService;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;

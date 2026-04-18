@@ -1,11 +1,10 @@
-package com.company.demo.giftcoupon.sevice;
+package com.company.demo.giftcoupon.service;
 
 import com.company.demo.common.constant.EventType;
 import com.company.demo.giftcoupon.domain.entity.Coupon;
 import com.company.demo.giftcoupon.domain.entity.CouponMetadata;
 import com.company.demo.giftcoupon.domain.repository.CouponMetadataRepository;
 import com.company.demo.giftcoupon.domain.repository.CouponRepository;
-import com.company.demo.giftcoupon.domain.repository.UserRepository;
 import com.company.demo.giftcoupon.mapper.dto.response.MyCouponResponse;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
