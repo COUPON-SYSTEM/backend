@@ -60,13 +60,6 @@ public class CouponIssuedWriter implements ItemWriter<ProcessedCouponData> {
                 throw new RetryInfraException(ErrorCode.DB_CONNECTION_FAILED);
             }
         }
-
-        // chunk TX 안에서 List 로 1회 발행. listener 의 @TransactionalEventListener(AFTER_COMMIT)
-        // 가 원칙적으로는 commit 직후 발화를 책임짐.
-        //   주의: 현재 listener 파라미터가 List<DomainEventEnvelope<...>> 라서
-        //         generic erasure 로 Spring 이 타입 매칭을 못 잡아 호출되지 않는 이슈가 있음.
-        //         (전용 event 클래스로 감싸야 함 — 별도 이슈로 추적)
-        //         그동안은 polling relay 가 카프카 전송을 커버한다.
         applicationEventPublisher.publishEvent(List.copyOf(envelopes));
         log.info("[5] publishEvent 호출됨, {}건", envelopes.size());
     }
