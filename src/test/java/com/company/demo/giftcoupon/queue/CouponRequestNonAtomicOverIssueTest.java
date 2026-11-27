@@ -280,5 +280,12 @@ class CouponRequestNonAtomicOverIssueTest {
         assertThat(result.rejected()).isEqualTo(TOTAL_REQUESTS - INITIAL_STOCK);
         assertThat(queueSize()).isEqualTo(INITIAL_STOCK);
         assertThat(issuedCount()).isEqualTo(INITIAL_STOCK);
+        System.out.println();
+        System.out.println();
+        System.out.println();
+        System.out.println();
+        System.out.println();
+        System.out.println();
+        System.out.println();
     }
 }

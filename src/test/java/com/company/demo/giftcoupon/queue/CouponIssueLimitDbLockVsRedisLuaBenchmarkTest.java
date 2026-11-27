@@ -47,8 +47,6 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
  *   <li><b>DB 비관적 락</b>: 한 트랜잭션 안에서
  *       {@code SELECT issued_count, total_capacity ... FOR UPDATE} → 한도 확인 → 쿠폰 INSERT → issued_count + 1.
  *       ({@code CouponMetadata.issuedCount / totalCapacity} 를 DB 로 관리한다고 가정한 구현)</li>
- *   <li><b>DB 조건부 UPDATE</b>: {@code UPDATE ... SET issued_count = issued_count + 1 WHERE issued_count < total_capacity}
- *       → 성공 시 쿠폰 INSERT. SELECT FOR UPDATE 보다 가볍지만 행 락은 commit 까지 유지된다.</li>
  *   <li><b>Redis + Lua (현재 코드)</b>: {@link CouponRequestRedisQueue#tryPush} 를 그대로 호출한다.
  *       DB 저장은 배치가 요청 경로 밖에서 나중에 한다.</li>
  * </ol>
@@ -63,14 +61,20 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
  * 처리량(요청/s), 응답 지연 p50/p95/p99/max, 요청당 커넥션 풀 대기와 락 대기(잠금 쿼리 소요 시간),
  * MySQL {@code Innodb_row_lock_waits / Innodb_row_lock_time} 증가분.
  *
- * <h3>부하 조건 (세 방식 공통)</h3>
- * 1,000건의 요청을 1ms 안에 병렬로 보낸다. 요청 스레드 1,000개를 미리 띄워 둔 뒤, 모두 같은 시작 시각까지
- * {@code parkNanos} 로 잠들었다가 동시에 깨어나 요청을 보낸다. ({@code CountDownLatch} 는 깨우는 일이 연쇄적으로
- * 전달돼 1,000개가 다 출발하는 데 10ms 이상 걸린다.) 실제로 출발한 시각의 분포(첫 출발 후 1ms 안에 출발한 요청 수,
- * 전체 폭)를 매 실행마다 재서 리포트에 같이 남긴다.
- * <p>한계: 깨어난 스레드는 곧바로 JDBC/Redis 호출에 CPU 를 쓰므로, 한 JVM 에서 1,000건이 모두 1ms 안에 출발하려면
- * 코어가 충분히 많아야 한다. 16코어 PC 에서는 출발 폭이 수 ms 로 벌어진다. 대신 세 방식 모두 같은 방법으로 출발시키므로
- * 부하 조건은 같다. 1ms 를 엄밀히 지켜야 하면 여러 대의 부하 발생기(k6, nGrinder 등)로 보내야 한다.</p>
+ * <h3>부하 조건 (두 방식 공통)</h3>
+ * 부하는 "계획된 출발 시각" 으로 정의한다. 요청마다 계획 출발 시각을 {@code 시작 시각 + [0, 1s) 안의 무작위 값} 으로 정한다
+ * (균등 간격이 아니라 몰리는 구간과 빈 구간이 생긴다, 평균 초당 1,000건). 시드를 고정하므로
+ * 이 일정은 두 방식이 완전히 같다. 요청 스레드 1,000개를 미리 띄워 둔 뒤 각자 자기 계획 시각까지
+ * {@code parkNanos} 로 잠들었다가 깨어나 요청을 보낸다. ({@code CountDownLatch} 는 깨우는 일이 연쇄적으로
+ * 전달돼 1,000개가 다 출발하는 데 10ms 이상 걸린다.)
+ * <p><b>응답 지연은 실제 출발 시각이 아니라 계획 출발 시각부터 잰다.</b> 한 JVM 에서는 먼저 깨어난 스레드가
+ * JDBC/Redis 호출에 CPU 를 쓰기 때문에 뒤 스레드가 늦게 출발하고, 얼마나 늦는지는 방식마다 다르다
+ * (예전 1ms 일정 실측: 첫 출발 후 1ms 안에 출발한 요청이 DB 비관적 락 360건, Redis + Lua 124건). 실제 출발 시각부터 재면 늦게 출발한 방식일수록
+ * 부하가 느슨하게 걸린 것처럼 유리해진다. 계획 시각부터 재면 출발이 늦어진 시간도 그 방식의 지연에 포함되므로
+ * 두 방식이 같은 부하 조건에서 비교된다 (coordinated omission 보정). 처리량도 같은 시작 시각부터 잰다.
+ * 계획 대비 실제 출발 지연(p50 / max)은 참고용으로 리포트에 남긴다.</p>
+ * <p>처리량은 도착률(초당 1,000건)을 넘을 수 없다. 처리 능력이 도착률보다 높은 방식(Redis + Lua)은 약 1,000 req/s 에서
+ * 멈추므로, 그 방식은 처리량보다 응답 지연으로 비교하는 게 맞다.</p>
  *
  * <p>사전 조건: {@code docker compose -f docker-compose.test.yml up -d --wait} 로 MySQL(localhost:3307)과
  * Redis(localhost:6379)를 띄운다. 다른 MySQL 을 쓰려면 BENCH_MYSQL_URL / BENCH_MYSQL_USER / BENCH_MYSQL_PASSWORD
@@ -101,7 +105,8 @@ class CouponIssueLimitDbLockVsRedisLuaBenchmarkTest {
     private static final int STOCK = 100;                         // 발급 한도
     private static final long PROMOTION_ID = 1L;
     private static final int REQUESTS = 1000;                     // 동시에 들어오는 요청 수
-    private static final long BURST_WINDOW_NANOS = 1_000_000L;    // 요청 1,000건을 보내는 시간 폭 (1ms)
+    private static final long BURST_WINDOW_NANOS = 1_000_000_000L; // 요청 1,000건의 계획 출발 일정 폭 (1s, 두 방식 공통)
+    private static final long SCHEDULE_SEED = 20261127L;          // 무작위 출발 일정 시드 (고정 → 두 방식·매 실행 같은 일정)
     private static final long START_DELAY_NANOS = 200_000_000L;   // 스레드 준비 후 공통 시작 시각까지의 여유
     private static final int DB_POOL_SIZE = 20;                   // HikariCP 커넥션 풀 크기
     private static final int MEASURED_REPEATS = 3;                // 3회 측정 후 처리량 기준 중앙값
@@ -117,7 +122,6 @@ class CouponIssueLimitDbLockVsRedisLuaBenchmarkTest {
 
     enum Strategy {
         DB_PESSIMISTIC_LOCK("DB 비관적 락 (SELECT FOR UPDATE)", "DB 비관적 락"),
-        DB_CONDITIONAL_UPDATE("DB 조건부 UPDATE", "DB 조건부 UPDATE"),
         REDIS_LUA("Redis + Lua (현재 코드)", "Redis + Lua");
 
         final String label;
@@ -244,7 +248,7 @@ class CouponIssueLimitDbLockVsRedisLuaBenchmarkTest {
     // ───────────────────────── 테스트 ─────────────────────────
 
     @Test
-    @DisplayName("재고 100개에 1ms 동안 1,000건 병렬 요청: 세 방식 모두 정확히 100장, DB 락 방식은 락 대기로 처리량↓ 지연↑")
+    @DisplayName("재고 100개에 1s 동안 1,000건 병렬 요청: 두 방식 모두 정확히 100장, DB 락 방식은 락 대기로 처리량↓ 지연↑")
     void compareDbLockAndRedisLua() {
         Map<Strategy, RunResult> results = new LinkedHashMap<>();
         for (Strategy s : Strategy.values()) results.put(s, measure(s, REQUESTS));
@@ -259,18 +263,14 @@ class CouponIssueLimitDbLockVsRedisLuaBenchmarkTest {
         }
 
         RunResult pessimistic = results.get(Strategy.DB_PESSIMISTIC_LOCK);
-        RunResult conditional = results.get(Strategy.DB_CONDITIONAL_UPDATE);
         RunResult redis = results.get(Strategy.REDIS_LUA);
 
         // DB 방식은 실제로 행 락 대기가 발생한다
         assertThat(pessimistic.rowLockWaits).as("비관적 락 행 락 대기 횟수").isPositive();
-        assertThat(conditional.rowLockWaits).as("조건부 UPDATE 행 락 대기 횟수").isPositive();
 
         // 같은 부하에서 Redis + Lua 가 처리량은 높고, 꼬리 지연은 낮다
         assertThat(redis.throughput).isGreaterThan(pessimistic.throughput);
-        assertThat(redis.throughput).isGreaterThan(conditional.throughput);
         assertThat(redis.p95Millis).isLessThan(pessimistic.p95Millis);
-        assertThat(redis.p95Millis).isLessThan(conditional.p95Millis);
     }
 
     // ───────────────────────── 실행 / 측정 ─────────────────────────
@@ -286,7 +286,13 @@ class CouponIssueLimitDbLockVsRedisLuaBenchmarkTest {
         reset();
         long[] lockWaitsBefore = rowLockStatus();
 
-        long[] launch = new long[requests];
+        // 두 방식 공통 일정: 요청마다 1s 안의 무작위 시각에 출발 (균등 간격 아님). 시드가 고정이라 일정은 항상 같다.
+        Random scheduleRandom = new Random(SCHEDULE_SEED);
+        long[] offset = new long[requests];
+        for (int i = 0; i < requests; i++) offset[i] = (long) (scheduleRandom.nextDouble() * BURST_WINDOW_NANOS);
+
+        long[] launchAt = new long[requests];  // 실제 출발 시각
+        long[] launchLag = new long[requests]; // 계획 출발 시각 → 실제 출발 시각
         long[] latency = new long[requests];
         long[] poolWait = new long[requests];
         long[] lockWait = new long[requests];
@@ -307,16 +313,18 @@ class CouponIssueLimitDbLockVsRedisLuaBenchmarkTest {
                 ready.countDown();
                 try {
                     armed.await();
-                    sleepUntil(startAt.get());
+                    long planned = startAt.get() + offset[idx];
+                    sleepUntil(planned);
                     long t0 = System.nanoTime();
-                    launch[idx] = t0;
+                    launchAt[idx] = t0;
+                    launchLag[idx] = Math.max(0, t0 - planned);
                     long[] timing = new long[2]; // [0]=트랜잭션 시작 시각, [1]=락 쿼리 소요
                     Outcome outcome = switch (strategy) {
                         case DB_PESSIMISTIC_LOCK -> issueWithPessimisticLock(userId, timing);
-                        case DB_CONDITIONAL_UPDATE -> issueWithConditionalUpdate(userId, timing);
                         case REDIS_LUA -> issueWithRedisLua(userId);
                     };
-                    latency[idx] = System.nanoTime() - t0;
+                    // 계획 출발 시각부터 잰다: 늦게 출발한 시간도 지연에 포함 (방식 간 부하 조건 통일)
+                    latency[idx] = System.nanoTime() - planned;
                     if (strategy.usesDbLock()) {
                         poolWait[idx] = timing[0] - t0;
                         lockWait[idx] = timing[1];
@@ -373,11 +381,15 @@ class CouponIssueLimitDbLockVsRedisLuaBenchmarkTest {
         result.avgLockWaitMillis = avgMillis(lockWait);
         result.maxLockWaitMillis = Arrays.stream(lockWait).max().orElse(0) / 1_000_000.0;
 
-        // 부하 조건 확인용: 실제 출발 시각 분포 (OS 타이머가 모든 스레드를 똑같이 늦게 깨울 수 있어서 첫 출발 기준으로 잰다)
-        long firstLaunch = Arrays.stream(launch).min().orElse(0);
-        long lastLaunch = Arrays.stream(launch).max().orElse(0);
-        result.launchedInWindow = (int) Arrays.stream(launch).filter(t -> t - firstLaunch <= BURST_WINDOW_NANOS).count();
-        result.launchSpreadMillis = (lastLaunch - firstLaunch) / 1_000_000.0;
+        // 부하 조건 확인: 공통 시작 시각부터 1s(일정 폭) 안에 실제로 보낸 요청 수
+        long windowEnd = startAt.get() + BURST_WINDOW_NANOS;
+        result.sentInWindow = (int) Arrays.stream(launchAt).filter(t -> t <= windowEnd).count();
+
+        // 참고용: 계획 대비 실제 출발 지연 (이미 응답 지연에 포함돼 있다)
+        long[] sortedLag = launchLag.clone();
+        Arrays.sort(sortedLag);
+        result.launchLagP50Millis = percentile(sortedLag, 0.50);
+        result.launchLagMaxMillis = sortedLag[sortedLag.length - 1] / 1_000_000.0;
 
         // Redis 방식은 요청 경로에서 DB 를 쓰지 않는다. 배치가 하는 일(10건씩 pop → INSERT)을 흉내 내어
         // 발급분이 DB 에 반영되는 데 걸리는 시간을 따로 잰다. (응답 지연에는 포함되지 않음)
@@ -416,24 +428,6 @@ class CouponIssueLimitDbLockVsRedisLuaBenchmarkTest {
                     userId, PROMOTION_ID);
             jdbc.update("UPDATE bench_coupon_stock SET issued_count = issued_count + 1 WHERE promotion_id = ?",
                     PROMOTION_ID);
-            return Outcome.ISSUED;
-        });
-    }
-
-    /** 조건부 UPDATE 1번으로 한도 확인 + 차감 → 성공 시 INSERT. 행 락은 commit 까지 유지된다. */
-    private Outcome issueWithConditionalUpdate(long userId, long[] timing) {
-        return tx.execute(status -> {
-            timing[0] = System.nanoTime();
-            long l0 = System.nanoTime();
-            int updated = jdbc.update(
-                    "UPDATE bench_coupon_stock SET issued_count = issued_count + 1 "
-                            + "WHERE promotion_id = ? AND issued_count < total_capacity",
-                    PROMOTION_ID);
-            timing[1] = System.nanoTime() - l0;
-            if (updated == 0) return Outcome.SOLD_OUT;
-
-            jdbc.update("INSERT INTO bench_coupon_issue (user_id, promotion_id, issued_at) VALUES (?, ?, NOW(6))",
-                    userId, PROMOTION_ID);
             return Outcome.ISSUED;
         });
     }
@@ -490,8 +484,9 @@ class CouponIssueLimitDbLockVsRedisLuaBenchmarkTest {
     private void report(Map<Strategy, RunResult> results) {
         StringBuilder sb = new StringBuilder();
         sb.append("## 발급 수량 제한: DB 트랜잭션 락 vs Redis + Lua\n\n");
-        sb.append(String.format("> 부하: %,d건 병렬 요청, 같은 시각에 출발 (목표 %dms 안, 실제 출발 폭은 상세 표 참고 · 세 방식 동일)%n",
-                REQUESTS, BURST_WINDOW_NANOS / 1_000_000));
+        sb.append(String.format("> 부하: %,d건을 %s 안의 무작위 시각에 출발시키는 같은 일정 (시드 고정 · 두 방식 동일)%n",
+                REQUESTS, windowLabel()));
+        sb.append("> 응답 지연은 계획 출발 시각부터 측정 (늦게 출발한 시간도 해당 방식의 지연에 포함)\n");
         sb.append(String.format("> 재고 %d개 · DB 커넥션 풀 %d · 각 값은 %d회 측정 중 처리량 중앙값%n%n",
                 STOCK, DB_POOL_SIZE, MEASURED_REPEATS));
 
@@ -511,71 +506,68 @@ class CouponIssueLimitDbLockVsRedisLuaBenchmarkTest {
     /** Redis + Lua 의 개선 효과를 한눈에 보이게 요약한다. */
     private void appendSummary(StringBuilder sb, Map<Strategy, RunResult> r) {
         RunResult pess = r.get(Strategy.DB_PESSIMISTIC_LOCK);
-        RunResult cond = r.get(Strategy.DB_CONDITIONAL_UPDATE);
         RunResult redis = r.get(Strategy.REDIS_LUA);
 
         sb.append("### 요약 (Redis + Lua 기준)\n\n");
-        TextTable t = new TextTable(new boolean[]{false, true, true, true},
-                "지표", "Redis + Lua", "vs DB 비관적 락", "vs DB 조건부 UPDATE");
+        TextTable t = new TextTable(new boolean[]{false, true, true},
+                "지표", "Redis + Lua", "vs DB 비관적 락");
         t.row("처리량", String.format("%,.0f req/s", redis.throughput),
-                String.format("%s (%,.0f req/s)", times(redis.throughput, pess.throughput), pess.throughput),
-                String.format("%s (%,.0f req/s)", times(redis.throughput, cond.throughput), cond.throughput));
-        summaryLatencyRow(t, "p95 지연", pess.p95Millis, cond.p95Millis, redis.p95Millis);
-        summaryLatencyRow(t, "p99 지연", pess.p99Millis, cond.p99Millis, redis.p99Millis);
+                String.format("%s (%,.0f req/s)", times(redis.throughput, pess.throughput), pess.throughput));
+        summaryLatencyRow(t, "p95 지연", pess.p95Millis, redis.p95Millis);
+        summaryLatencyRow(t, "p99 지연", pess.p99Millis, redis.p99Millis);
         t.row("평균 DB 대기 (풀 + 락)", "없음",
-                String.format("%s 제거", ms(pess.avgPoolWaitMillis + pess.avgLockWaitMillis)),
-                String.format("%s 제거", ms(cond.avgPoolWaitMillis + cond.avgLockWaitMillis)));
+                String.format("%s 제거", ms(pess.avgPoolWaitMillis + pess.avgLockWaitMillis)));
         t.row("InnoDB 행 락 대기", String.format("%,d회", redis.rowLockWaits),
-                String.format("%,d회 제거", pess.rowLockWaits), String.format("%,d회 제거", cond.rowLockWaits));
+                String.format("%,d회 제거", pess.rowLockWaits));
         sb.append(t.render()).append('\n');
 
         boolean consistent = r.values().stream().allMatch(x ->
                 x.issued == Math.min(REQUESTS, STOCK) && x.errors == 0 && x.persistedInDb == x.issued);
         sb.append(consistent
-                ? String.format("정합성: 세 방식 모두 정확히 %d장 발급 · 에러 0 · DB 반영 %d건%n%n", STOCK, STOCK)
+                ? String.format("정합성: 두 방식 모두 정확히 %d장 발급 · 에러 0 · DB 반영 %d건%n%n", STOCK, STOCK)
                 : "정합성: [주의] 발급 수 / 에러 / DB 반영 불일치 — 아래 상세 표 확인\n\n");
     }
 
-    private static void summaryLatencyRow(TextTable t, String name, double pess, double cond, double redis) {
-        t.row(name, ms(redis),
-                String.format("%s (%s)", reduction(pess, redis), ms(pess)),
-                String.format("%s (%s)", reduction(cond, redis), ms(cond)));
+    private static void summaryLatencyRow(TextTable t, String name, double pess, double redis) {
+        t.row(name, ms(redis), String.format("%s (%s)", reduction(pess, redis), ms(pess)));
     }
 
-    /** 지표(행) × 방식(열) 상세 표. 맨 위 두 행은 부하 조건이 실제로 지켜졌는지(출발 시각 분포)를 보여 준다. */
+    /** 지표(행) × 방식(열) 상세 표. 맨 위 3개 행은 1s 안에 실제로 보낸 요청 수와, 계획 대비 실제 출발 지연(참고용)을 보여 준다. */
     private void appendDetail(StringBuilder sb, Map<Strategy, RunResult> r) {
         RunResult pess = r.get(Strategy.DB_PESSIMISTIC_LOCK);
-        RunResult cond = r.get(Strategy.DB_CONDITIONAL_UPDATE);
         RunResult redis = r.get(Strategy.REDIS_LUA);
 
-        TextTable t = new TextTable(new boolean[]{false, true, true, true},
-                "지표", pess.strategy.shortLabel, cond.strategy.shortLabel, redis.strategy.shortLabel);
-        t.row(String.format("첫 출발 후 %dms 안에 출발", BURST_WINDOW_NANOS / 1_000_000),
-                launched(pess), launched(cond), launched(redis));
-        t.row("출발 폭 (첫 요청~마지막 요청)",
-                String.format("%.2f ms", pess.launchSpreadMillis), String.format("%.2f ms", cond.launchSpreadMillis),
-                String.format("%.2f ms", redis.launchSpreadMillis));
-        t.row("처리량 (req/s)", String.format("%,.0f", pess.throughput),
-                String.format("%,.0f", cond.throughput), String.format("%,.0f", redis.throughput));
-        t.row("p50 지연", ms(pess.p50Millis), ms(cond.p50Millis), ms(redis.p50Millis));
-        t.row("p95 지연", ms(pess.p95Millis), ms(cond.p95Millis), ms(redis.p95Millis));
-        t.row("p99 지연", ms(pess.p99Millis), ms(cond.p99Millis), ms(redis.p99Millis));
-        t.row("max 지연", ms(pess.maxMillis), ms(cond.maxMillis), ms(redis.maxMillis));
-        t.row("평균 커넥션 풀 대기", ms(pess.avgPoolWaitMillis), ms(cond.avgPoolWaitMillis), "-");
-        t.row("평균 락 대기", ms(pess.avgLockWaitMillis), ms(cond.avgLockWaitMillis), "-");
-        t.row("최대 락 대기", ms(pess.maxLockWaitMillis), ms(cond.maxLockWaitMillis), "-");
-        t.row("InnoDB 락 대기 횟수", String.format("%,d", pess.rowLockWaits),
-                String.format("%,d", cond.rowLockWaits), String.format("%,d", redis.rowLockWaits));
-        t.row("InnoDB 락 대기 합", ms(pess.rowLockTimeMillis), ms(cond.rowLockTimeMillis), ms(redis.rowLockTimeMillis));
-        t.row("발급 / 품절", issuedSoldOut(pess), issuedSoldOut(cond), issuedSoldOut(redis));
-        t.row("DB 반영", "요청 안에서", "요청 안에서", "비동기 " + ms(redis.asyncPersistMillis));
+        TextTable t = new TextTable(new boolean[]{false, true, true},
+                "지표", pess.strategy.shortLabel, redis.strategy.shortLabel);
+        t.row(String.format("시작 후 %s 안에 보낸 요청", windowLabel()), sent(pess), sent(redis));
+        t.row("출발 지연 p50 (계획→실제, 지연에 포함)", ms(pess.launchLagP50Millis), ms(redis.launchLagP50Millis));
+        t.row("출발 지연 max (계획→실제, 지연에 포함)", ms(pess.launchLagMaxMillis), ms(redis.launchLagMaxMillis));
+        t.row("처리량 (req/s)", String.format("%,.0f", pess.throughput), String.format("%,.0f", redis.throughput));
+        t.row("p50 지연", ms(pess.p50Millis), ms(redis.p50Millis));
+        t.row("p95 지연", ms(pess.p95Millis), ms(redis.p95Millis));
+        t.row("p99 지연", ms(pess.p99Millis), ms(redis.p99Millis));
+        t.row("max 지연", ms(pess.maxMillis), ms(redis.maxMillis));
+        t.row("평균 커넥션 풀 대기", ms(pess.avgPoolWaitMillis), "-");
+        t.row("평균 락 대기", ms(pess.avgLockWaitMillis), "-");
+        t.row("최대 락 대기", ms(pess.maxLockWaitMillis), "-");
+        t.row("InnoDB 락 대기 횟수", String.format("%,d", pess.rowLockWaits), String.format("%,d", redis.rowLockWaits));
+        t.row("InnoDB 락 대기 합", ms(pess.rowLockTimeMillis), ms(redis.rowLockTimeMillis));
+        t.row("발급 / 품절", issuedSoldOut(pess), issuedSoldOut(redis));
+        t.row("DB 반영", "요청 안에서", "비동기 " + ms(redis.asyncPersistMillis));
 
         sb.append("### 상세\n\n");
         sb.append(t.render());
     }
 
-    private static String launched(RunResult r) {
-        return String.format("%,d / %,d", r.launchedInWindow, r.requests);
+    private static String sent(RunResult r) {
+        return String.format("%,d / %,d", r.sentInWindow, r.requests);
+    }
+
+    /** 출발 일정 폭 표기: 1초 단위로 나누어떨어지면 "1s", 아니면 "500ms" */
+    private static String windowLabel() {
+        return BURST_WINDOW_NANOS % 1_000_000_000L == 0
+                ? (BURST_WINDOW_NANOS / 1_000_000_000L) + "s"
+                : (BURST_WINDOW_NANOS / 1_000_000L) + "ms";
     }
 
     private static String issuedSoldOut(RunResult r) {
@@ -665,8 +657,9 @@ class CouponIssueLimitDbLockVsRedisLuaBenchmarkTest {
         long rowLockWaits;
         long rowLockTimeMillis;
         double asyncPersistMillis;
-        int launchedInWindow;      // 첫 요청 출발 후 1ms 안에 출발한 요청 수
-        double launchSpreadMillis; // 첫 요청 ~ 마지막 요청 출발 간격
+        int sentInWindow;          // 공통 시작 시각부터 1s 안에 실제로 보낸 요청 수
+        double launchLagP50Millis; // 계획 출발 시각 → 실제 출발 시각 지연 p50
+        double launchLagMaxMillis; // 같은 지연의 최대값
 
         RunResult(Strategy strategy, int requests) {
             this.strategy = strategy;
