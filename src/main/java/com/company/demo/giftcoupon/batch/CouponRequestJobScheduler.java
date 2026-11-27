@@ -25,7 +25,7 @@ import java.util.concurrent.ScheduledFuture;
 public class CouponRequestJobScheduler {
 
     private static final long MAX_TOTAL = 100L; // 누적 한도
-    private static final Duration INTERVAL = Duration.ofSeconds(10); // 10초 주기
+    private static final Duration INTERVAL = Duration.ofSeconds(1); // 1초 주기
 
     private final JobLauncher jobLauncher;
     private final Job couponRequestJob;

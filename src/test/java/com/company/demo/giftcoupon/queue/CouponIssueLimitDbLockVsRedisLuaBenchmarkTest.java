@@ -2,6 +2,7 @@ package com.company.demo.giftcoupon.queue;
 
 import ch.qos.logback.classic.Level;
 import com.company.demo.common.constant.RedisKey;
+import com.company.demo.common.report.TextTable;
 import com.company.demo.common.response.error.ErrorCode;
 import com.company.demo.giftcoupon.batch.queue.CouponRequestRedisQueue;
 import com.company.demo.giftcoupon.exception.CouponIssueException;
@@ -509,8 +510,7 @@ class CouponIssueLimitDbLockVsRedisLuaBenchmarkTest {
         RunResult redis = r.get(Strategy.REDIS_LUA);
 
         sb.append("### 요약 (Redis + Lua 기준)\n\n");
-        TextTable t = new TextTable(new boolean[]{false, true, true},
-                "지표", "Redis + Lua", "vs DB 비관적 락");
+        TextTable t = new TextTable("지표", "Redis + Lua", "vs DB 비관적 락");
         t.row("처리량", String.format("%,.0f req/s", redis.throughput),
                 String.format("%s (%,.0f req/s)", times(redis.throughput, pess.throughput), pess.throughput));
         summaryLatencyRow(t, "p95 지연", pess.p95Millis, redis.p95Millis);
@@ -537,8 +537,7 @@ class CouponIssueLimitDbLockVsRedisLuaBenchmarkTest {
         RunResult pess = r.get(Strategy.DB_PESSIMISTIC_LOCK);
         RunResult redis = r.get(Strategy.REDIS_LUA);
 
-        TextTable t = new TextTable(new boolean[]{false, true, true},
-                "지표", pess.strategy.shortLabel, redis.strategy.shortLabel);
+        TextTable t = new TextTable("지표", pess.strategy.shortLabel, redis.strategy.shortLabel);
         t.row(String.format("시작 후 %s 안에 보낸 요청", windowLabel()), sent(pess), sent(redis));
         t.row("출발 지연 p50 (계획→실제, 지연에 포함)", ms(pess.launchLagP50Millis), ms(redis.launchLagP50Millis));
         t.row("출발 지연 max (계획→실제, 지연에 포함)", ms(pess.launchLagMaxMillis), ms(redis.launchLagMaxMillis));
@@ -586,56 +585,6 @@ class CouponIssueLimitDbLockVsRedisLuaBenchmarkTest {
     /** 지연 감소율: "97.6% 감소" */
     private static String reduction(double baseline, double improved) {
         return baseline <= 0 ? "-" : String.format("%.1f%% 감소", (1 - improved / baseline) * 100);
-    }
-
-    /** 콘솔(고정폭 글꼴)에서도 열이 맞도록 한글을 2칸으로 계산해 패딩하는 마크다운 표. */
-    static final class TextTable {
-        private final String[] header;
-        private final boolean[] rightAlign;
-        private final List<String[]> rows = new ArrayList<>();
-
-        TextTable(boolean[] rightAlign, String... header) {
-            this.header = header;
-            this.rightAlign = rightAlign;
-        }
-
-        void row(String... cells) {
-            rows.add(cells);
-        }
-
-        String render() {
-            int[] widths = new int[header.length];
-            for (int c = 0; c < header.length; c++) {
-                widths[c] = Math.max(3, displayWidth(header[c]));
-                for (String[] row : rows) widths[c] = Math.max(widths[c], displayWidth(row[c]));
-            }
-            StringBuilder sb = new StringBuilder();
-            appendLine(sb, header, widths);
-            sb.append('|');
-            for (int c = 0; c < header.length; c++) {
-                String dashes = "-".repeat(widths[c] + 1);
-                sb.append(rightAlign[c] ? dashes + ":" : ":" + dashes).append('|');
-            }
-            sb.append('\n');
-            for (String[] row : rows) appendLine(sb, row, widths);
-            return sb.toString();
-        }
-
-        private void appendLine(StringBuilder sb, String[] cells, int[] widths) {
-            sb.append('|');
-            for (int c = 0; c < cells.length; c++) {
-                String pad = " ".repeat(widths[c] - displayWidth(cells[c]));
-                sb.append(' ').append(rightAlign[c] ? pad + cells[c] : cells[c] + pad).append(" |");
-            }
-            sb.append('\n');
-        }
-
-        private static int displayWidth(String s) {
-            return s.codePoints().map(cp ->
-                    (cp >= 0x1100 && cp <= 0x115F) || (cp >= 0x2E80 && cp <= 0xA4CF)
-                            || (cp >= 0xAC00 && cp <= 0xD7A3) || (cp >= 0xF900 && cp <= 0xFAFF)
-                            || (cp >= 0xFF00 && cp <= 0xFF60) ? 2 : 1).sum();
-        }
     }
 
     static final class RunResult {
