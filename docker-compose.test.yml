@@ -1,0 +1,45 @@
+# 로컬 테스트용 인프라 (MySQL + Redis)
+#
+#   켜기 : docker compose -f docker-compose.test.yml up -d --wait
+#   끄기 : docker compose -f docker-compose.test.yml stop        (데이터 유지)
+#   삭제 : docker compose -f docker-compose.test.yml down -v     (컨테이너 + 데이터 삭제)
+#
+# MySQL 은 PC 에 설치된 MySQL(3306)과 겹치지 않게 3307 로 연다.
+# 계정은 application-test.yml 과 같은 root / 4922677, DB 는 outbox.
+name: coupon-test
+
+services:
+  mysql:
+    image: mysql:8.0
+    container_name: coupon-test-mysql
+    ports:
+      - "3307:3306"
+    environment:
+      MYSQL_ROOT_PASSWORD: "4922677"
+      MYSQL_DATABASE: outbox
+      TZ: Asia/Seoul
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+    volumes:
+      - mysql-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-uroot", "-p4922677"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+      start_period: 10s
+
+  redis:
+    image: redis:7-alpine
+    container_name: coupon-test-redis
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  mysql-data:

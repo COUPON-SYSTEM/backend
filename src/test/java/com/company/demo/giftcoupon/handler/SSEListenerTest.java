@@ -1,5 +1,6 @@
 package com.company.demo.giftcoupon.handler;
 
+import com.company.demo.common.constant.GroupType;
 import com.company.demo.common.constant.KafkaTopic;
 import com.company.demo.giftcoupon.domain.repository.SseEmitterRepository;
 import com.company.demo.giftcoupon.outbox.domain.event.CouponIssuedPayload;
@@ -11,8 +12,11 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.kafka.config.KafkaListenerEndpointRegistry;
 import org.springframework.kafka.core.KafkaTemplate;
+import org.springframework.kafka.listener.MessageListenerContainer;
 import org.springframework.kafka.test.context.EmbeddedKafka;
+import org.springframework.kafka.test.utils.ContainerTestUtils;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
@@ -44,6 +48,9 @@ class SSEListenerTest {
     @Autowired
     private KafkaTemplate<String, DomainEventEnvelope<CouponIssuedPayload>> couponIssuedKafkaTemplate;
 
+    @Autowired
+    private KafkaListenerEndpointRegistry kafkaListenerEndpointRegistry;
+
     @MockitoBean
     private SseEmitterRepository sseEmitterRepository;
 
@@ -62,6 +69,20 @@ class SSEListenerTest {
     @BeforeEach
     void setUp() {
         reset(sseEmitterRepository);
+        waitForSseListenerAssignment();
+    }
+
+    /**
+     * couponIssuedConsumerFactory 는 auto.offset.reset=latest 라서, SSE 리스너가 파티션을 할당받기 전에
+     * 발행한 메시지는 읽지 않고 건너뛴다. 컨텍스트가 막 뜬 첫 테스트에서 메시지가 유실되지 않도록
+     * 할당이 끝날 때까지 기다린 뒤 발행한다.
+     */
+    private void waitForSseListenerAssignment() {
+        MessageListenerContainer sseContainer = kafkaListenerEndpointRegistry.getListenerContainers().stream()
+                .filter(c -> GroupType.SSE.equals(c.getGroupId()))
+                .findFirst()
+                .orElseThrow(() -> new IllegalStateException("SSE 리스너 컨테이너를 찾을 수 없음"));
+        ContainerTestUtils.waitForAssignment(sseContainer, 1); // @EmbeddedKafka partitions = 1
     }
 
     @Test
@@ -90,9 +111,10 @@ class SSEListenerTest {
 
         publishCouponIssued(USER_ID, COUPON_ID, PROMOTION_ID);
 
-        Thread.sleep(200);
-        verify(sseEmitterRepository, atLeastOnce()).findById(USER_ID);
-        verify(sseEmitterRepository, never()).deleteById(any());
+        // 리스너가 메시지를 받아 조회할 때까지 최대 5초 대기
+        verify(sseEmitterRepository, timeout(5_000).atLeastOnce()).findById(USER_ID);
+        // 조회 이후에도 삭제가 일어나지 않는지 잠시 더 지켜본다
+        verify(sseEmitterRepository, after(300).never()).deleteById(any());
     }
 
     @Test
@@ -112,8 +134,8 @@ class SSEListenerTest {
 
         assertThat(latch.await(5, TimeUnit.SECONDS)).isTrue();
 
-        Thread.sleep(200);
-        verify(sseEmitterRepository, atLeastOnce()).deleteById(USER_ID);
+        // send() 예외 직후 deleteById 가 호출될 때까지 최대 5초 대기
+        verify(sseEmitterRepository, timeout(5_000).atLeastOnce()).deleteById(USER_ID);
     }
 
     @Test

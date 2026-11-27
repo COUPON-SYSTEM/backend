@@ -11,7 +11,11 @@ import org.springframework.dao.DataAccessException;
 import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Component;
+import org.springframework.util.StreamUtils;
 
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 
 @Slf4j
@@ -24,11 +28,20 @@ public class CouponRequestRedisQueue {
     private static final String LUA_SCRIPT_PATH = "scripts/push_if_under_limit.lua";
     private DefaultRedisScript<Long> pushIfUnderLimitScript;
 
+    /**
+     * 스크립트를 기동 시 한 번만 읽어 문자열로 보관한다.
+     * setLocation(Resource)을 쓰면 실행마다 synchronized 블록 안에서 파일 변경 여부(lastModified)를
+     * 디스크에서 확인하므로, 동시 요청이 이 락에서 직렬화되어 지연이 커진다.
+     */
     @PostConstruct
     public void initScript() {
-        pushIfUnderLimitScript = new DefaultRedisScript<>();
-        pushIfUnderLimitScript.setLocation(new ClassPathResource(LUA_SCRIPT_PATH));
-        pushIfUnderLimitScript.setResultType(Long.class);
+        try {
+            String script = StreamUtils.copyToString(
+                    new ClassPathResource(LUA_SCRIPT_PATH).getInputStream(), StandardCharsets.UTF_8);
+            pushIfUnderLimitScript = new DefaultRedisScript<>(script, Long.class);
+        } catch (IOException e) {
+            throw new UncheckedIOException("Lua 스크립트 로드 실패: " + LUA_SCRIPT_PATH, e);
+        }
     }
 
     /**
@@ -49,21 +62,7 @@ public class CouponRequestRedisQueue {
                     String.valueOf(MAX_QUEUE_SIZE),                    // ARGV[1]: maxTotal
                     value                 // ARGV[2]:  userId + promotionId 문자열
             );
-            log.info("Lua KEYS={}, ARGV={}",
-                    Arrays.asList(
-                            RedisKey.COUPON_REQUEST_QUEUE_KEY,
-                            RedisKey.COUPON_TOTAL_COUNT_KEY,
-                            RedisKey.COUPON_USER_GUARD_PREFIX),
-                    Arrays.asList(
-                            String.valueOf(MAX_QUEUE_SIZE),
-                            String.valueOf(userId)));
-
-            log.info("Lua result={}", result);
-
-            Long qlen = redisTemplate.opsForList().size("coupon:request:queue");
-            String cnt = redisTemplate.opsForValue().get("coupon:request:count");
-            String guard = redisTemplate.opsForValue().get("coupon:user:" + userId);
-            log.info("AFTER => r={}, LLEN={}, CNT={}, GUARD({})={}", result, qlen, cnt, userId, guard);
+            log.debug("Lua result={}, userId={}", result, userId);
 
             // Lua 스크립트 반환값에 따라 분기
             if (Long.valueOf(1).equals(result)) {

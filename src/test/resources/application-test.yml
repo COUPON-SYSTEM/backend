@@ -1,6 +1,7 @@
 spring:
   datasource:
-    url: jdbc:mysql://localhost:3306/outbox
+    # docker-compose.test.yml 의 MySQL (docker compose -f docker-compose.test.yml up -d --wait)
+    url: jdbc:mysql://localhost:3307/outbox?allowPublicKeyRetrieval=true&useSSL=false
     username: root
     password: 4922677
     driver-class-name: com.mysql.cj.jdbc.Driver

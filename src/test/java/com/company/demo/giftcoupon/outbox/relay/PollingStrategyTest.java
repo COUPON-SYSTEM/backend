@@ -9,6 +9,8 @@ import com.company.demo.giftcoupon.domain.repository.CouponRepository;
 import com.company.demo.giftcoupon.outbox.domain.repository.CouponIssuanceOutboxRepository;
 import com.company.demo.giftcoupon.outbox.recorder.CouponExternalEventRecorder;
 import com.company.demo.giftcoupon.service.CouponIssueService;
+import com.google.firebase.FirebaseApp;
+import com.google.firebase.messaging.FirebaseMessaging;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -50,6 +52,9 @@ class PollingStrategyTest {
 
     @MockitoBean CustomKafkaProducer kafkaProducer;
     @MockitoBean JavaMailSender javaMailSender;
+    // serviceAccountKey.json 없이 컨텍스트를 띄우기 위해 Firebase 빈 대체
+    @MockitoBean FirebaseApp firebaseApp;
+    @MockitoBean FirebaseMessaging firebaseMessaging;
 
     static final int TOTAL = 100;
     static final int CHUNK = 10;

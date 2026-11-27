@@ -7,6 +7,8 @@ import com.company.demo.giftcoupon.domain.entity.Coupon;
 import com.company.demo.giftcoupon.domain.repository.CouponRepository;
 import com.company.demo.giftcoupon.outbox.domain.event.CouponIssuedEvent;
 import com.company.demo.giftcoupon.outbox.domain.repository.CouponIssuanceOutboxRepository;
+import com.google.firebase.FirebaseApp;
+import com.google.firebase.messaging.FirebaseMessaging;
 import jakarta.persistence.EntityManagerFactory;
 import lombok.extern.slf4j.Slf4j;
 import org.hibernate.SessionFactory;
@@ -38,8 +40,8 @@ import static org.mockito.Mockito.doThrow;
  * writer 가 호출될 때 coupon insert 와 outbox insert 가 실제로 같은 TX 로 묶여서
  * commit/rollback 되는지를 MySQL 에 대고 검증한다.
  *
- * 사전 조건: application-test.yml 의 MySQL(localhost:3306, db=outbox, root/4922677) 이
- *           로컬에서 실행 중이어야 한다.
+ * 사전 조건: docker-compose.test.yml 의 MySQL(localhost:3307, db=outbox, root/4922677) 이
+ *           실행 중이어야 한다. (docker compose -f docker-compose.test.yml up -d --wait)
  */
 @Slf4j
 @SpringBootTest
@@ -61,6 +63,9 @@ class CouponIssuedWriterTxIntegrationTest {
     // 외부 인프라 차단 (kafka / mail)
     @MockitoBean private CustomKafkaProducer kafkaProducer;
     @MockitoBean private JavaMailSender javaMailSender;
+    // serviceAccountKey.json 없이 컨텍스트를 띄우기 위해 Firebase 빈 대체
+    @MockitoBean private FirebaseApp firebaseApp;
+    @MockitoBean private FirebaseMessaging firebaseMessaging;
 
     // 특정 userId 의 save() 만 실패시키기 위해 spy. 나머지 save 는 real method 로 위임되어 MySQL 에 insert.
     @MockitoSpyBean private CouponRepository couponRepository;
