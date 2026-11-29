@@ -2,6 +2,7 @@ package com.company.demo.common.config.batch;
 
 import com.company.demo.giftcoupon.batch.*;
 import com.company.demo.giftcoupon.batch.exception.CouponSkipListener;
+import com.company.demo.giftcoupon.batch.exception.DataIntegritySkipException;
 import com.company.demo.giftcoupon.batch.exception.RetryInfraException;
 import com.company.demo.giftcoupon.batch.exception.SkipDataException;
 import lombok.RequiredArgsConstructor;
@@ -47,6 +48,7 @@ public class CouponRequestJobConfig {
 
                 // 데이터성 예외만 skip
                 .skip(SkipDataException.class)
+                .skip(DataIntegritySkipException.class) // 중복 발급(유니크 제약 위반): retry 없이 skip, 롤백 후 scan
                 .skip(RetryInfraException.class)
                 .skipLimit(30)
                 .listener(couponSkipListener)
