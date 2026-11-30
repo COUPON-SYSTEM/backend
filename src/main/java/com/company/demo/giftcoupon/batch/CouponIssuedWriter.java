@@ -45,7 +45,7 @@ public class CouponIssuedWriter implements ItemWriter<ProcessedCouponData> {
                         data.coupon().getUserId(), data.coupon().getPromotionId());
                 throw new DataIntegritySkipException(ErrorCode.DATA_INTEGRITY_VIOLATION);
             }
-            // 그 외 DB 접근 오류(커넥션, 락 타임아웃 등)는 일시 장애로 보고 retry 대상으로 분류한다.
+            // 그 외 DB 접근 오류(커넥션, 락 타임아웃 등)는 일시 장애로 보고, skip 후 Redis 지연 큐에서 백오프 재시도한다.
             catch (DataAccessException e) {
                 log.error("DB access error", e);
                 throw new RetryInfraException(ErrorCode.DB_CONNECTION_FAILED);

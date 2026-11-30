@@ -29,8 +29,7 @@ class CouponIssueRetryQueueRedisTest {
 
     @BeforeAll
     static void connect() {
-        connectionFactory = new LettuceConnectionFactory("localhost", 6379);
-        connectionFactory.afterPropertiesSet();
+        connectionFactory = IsolatedRedis.newFactory(); // DB 15: 캐시된 Spring 컨텍스트의 스케줄러와 분리
         try {
             RedisConnection conn = connectionFactory.getConnection();
             conn.ping();

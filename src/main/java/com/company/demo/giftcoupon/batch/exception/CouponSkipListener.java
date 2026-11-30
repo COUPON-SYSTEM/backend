@@ -32,8 +32,8 @@ public class CouponSkipListener {
     public void onSkipInWrite(ProcessedCouponData item, Throwable t) {
         log.warn("[SKIP][WRITE] item={}, err={}", item, t.toString(), t);
 
-        // RetryInfraException 은 retry 대상이므로, 여기까지 왔다는 것은 retryLimit(3)을 모두 소진했다는 뜻.
-        // DB 가 안 돼서 실패한 건이므로 DB 가 아닌 Redis 지연 큐에 맡긴다.
+        // RetryInfraException = DB 가 안 돼서 실패한 건 (chunk 쓰기 1번 + scan 1번 모두 실패).
+        // Step 에서는 retry 하지 않으므로(CouponRequestJobConfig 참고) DB 가 아닌 Redis 지연 큐에 맡겨 백오프 재시도한다.
         if (!(t instanceof RetryInfraException)) {
             return; // 데이터 오류 / 중복 발급은 다시 해도 똑같이 실패하므로 로그만
         }
